@@ -1,0 +1,26 @@
+- name: Configure app servers
+  hosts: app
+  become: true
+  tasks:
+    - name: Wait for first boot setup to finish
+      ansible.builtin.command: cloud-init status --wait
+      register: cloud_init
+      changed_when: false
+      failed_when: cloud_init.rc not in [0, 2]
+
+    - name: Install packages
+      ansible.builtin.apt:
+        name:
+          - curl
+          - docker-cli
+          - docker.io
+          - git
+          - unattended-upgrades
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Start Docker now and on every boot
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true

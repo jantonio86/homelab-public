@@ -1,0 +1,48 @@
+- name: Give the runner limited access to the cluster
+  hosts: app
+  become: true
+  vars:
+    api_server: https://10.1.30.17:6443
+  tasks:
+    - name: Read the deployer token
+      ansible.builtin.command: kubectl -n homelab get secret deployer-token -o json
+      register: secret
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+    - name: Create the kubectl folder
+      ansible.builtin.file:
+        path: /home/gha/.kube
+        state: directory
+        owner: gha
+        group: gha
+        mode: "0700"
+
+    - name: Write the runner's kubectl config
+      ansible.builtin.copy:
+        dest: /home/gha/.kube/config
+        owner: gha
+        group: gha
+        mode: "0600"
+        content: |
+          apiVersion: v1
+          kind: Config
+          clusters:
+            - name: homelab
+              cluster:
+                server: {{ api_server }}
+                certificate-authority-data: {{ (secret.stdout | from_json).data['ca.crt'] }}
+          users:
+            - name: deployer
+              user:
+                token: {{ (secret.stdout | from_json).data.token | b64decode }}
+          contexts:
+            - name: homelab
+              context:
+                cluster: homelab
+                user: deployer
+                namespace: homelab
+          current-context: homelab
+      no_log: true

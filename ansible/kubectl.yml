@@ -1,0 +1,12 @@
+- name: Install kubectl
+  hosts: app:localhost
+  become: true
+  vars:
+    kubectl_url: https://dl.k8s.io/release/v1.36.6/bin/linux/amd64/kubectl
+  tasks:
+    - name: Download kubectl and check its hash
+      ansible.builtin.get_url:
+        url: "{{ kubectl_url }}"
+        dest: /usr/local/bin/kubectl
+        checksum: "sha256:{{ kubectl_url }}.sha256"
+        mode: "0755"

@@ -1,0 +1,93 @@
+- name: Set up monitoring
+  hosts: app
+  become: true
+  vars:
+    grafana_password: "{{ lookup('ansible.builtin.env', 'GRAFANA_PASSWORD') }}"
+  tasks:
+    - name: Check that the Grafana password is set
+      ansible.builtin.assert:
+        that: grafana_password | length >= 12
+        fail_msg: Set GRAFANA_PASSWORD in ~/.config/homelab.env, then source it
+        quiet: true
+
+    - name: Install packages
+      ansible.builtin.apt:
+        name:
+          - docker-compose
+          - prometheus-node-exporter
+        update_cache: true
+
+    - name: Create the config folder
+      ansible.builtin.file:
+        path: /opt/monitoring
+        state: directory
+        mode: "0755"
+
+    - name: Write the Prometheus config
+      ansible.builtin.copy:
+        dest: /opt/monitoring/prometheus.yml
+        mode: "0644"
+        content: |
+          global:
+            scrape_interval: 15s
+          scrape_configs:
+            - job_name: app
+              static_configs:
+                - targets: ["10.1.30.17:30800", "10.1.30.18:30800", "10.1.30.19:30800"]
+            - job_name: server
+              static_configs:
+                - targets: ["host.docker.internal:9100"]
+      register: prometheus_config
+
+    - name: Write the Grafana data source
+      ansible.builtin.copy:
+        dest: /opt/monitoring/datasource.yml
+        mode: "0644"
+        content: |
+          apiVersion: 1
+          datasources:
+            - name: Prometheus
+              type: prometheus
+              url: http://prometheus:9090
+              isDefault: true
+
+    - name: Write the Grafana password file
+      ansible.builtin.copy:
+        dest: /opt/monitoring/grafana.env
+        mode: "0600"
+        content: |
+          GF_SECURITY_ADMIN_PASSWORD={{ grafana_password }}
+      no_log: true
+
+    - name: Write the compose file
+      ansible.builtin.copy:
+        dest: /opt/monitoring/compose.yml
+        mode: "0644"
+        content: |
+          name: monitoring
+          services:
+            prometheus:
+              image: prom/prometheus:v3.13.7
+              volumes:
+                - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+                - prometheus-data:/prometheus
+              extra_hosts:
+                - host.docker.internal:host-gateway
+              restart: unless-stopped
+            grafana:
+              image: grafana/grafana:13.2.4
+              env_file: grafana.env
+              ports:
+                - "3000:3000"
+              volumes:
+                - ./datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+                - grafana-data:/var/lib/grafana
+              restart: unless-stopped
+          volumes:
+            prometheus-data:
+            grafana-data:
+
+    - name: Start monitoring
+      community.docker.docker_compose_v2:
+        project_src: /opt/monitoring
+        recreate: "{{ 'always' if prometheus_config is changed else 'auto' }}"

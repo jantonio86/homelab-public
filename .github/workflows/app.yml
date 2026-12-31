@@ -1,0 +1,62 @@
+name: app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/app.yml"
+      - "k8s/app.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app
+
+env:
+  IMAGE: ghcr.io/jantonio86/homelab-app:${{ github.sha }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run tests
+        working-directory: app
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r requirements.txt pytest
+          .venv/bin/python -m pytest
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build image
+        run: docker build --build-arg APP_VERSION=${{ github.sha }} -t "$IMAGE" app
+      - name: Push image
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker push "$IMAGE"
+
+  deploy:
+    needs: build
+    runs-on: [self-hosted, app01]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Send the new version to the cluster
+        run: |
+          sed "s|IMAGE|$IMAGE|" k8s/app.yml | kubectl apply -f -
+          kubectl -n homelab rollout status deployment/app --timeout=120s
+      - name: Check the new version is live
+        run: |
+          for i in $(seq 1 15); do
+            if curl -fsS http://10.1.30.17/health | grep "${{ github.sha }}"; then exit 0; fi
+            sleep 2
+          done
+          exit 1

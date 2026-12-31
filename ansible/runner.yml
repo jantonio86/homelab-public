@@ -1,0 +1,66 @@
+- name: Install the GitHub Actions runner
+  hosts: app
+  become: true
+  vars_prompt:
+    - name: runner_token
+      prompt: Runner registration token from GitHub
+      private: true
+  vars:
+    repo_url: https://github.com/jantonio86/homelab
+    runner_version: "2.339.0"
+    runner_dir: /home/gha/runner
+  tasks:
+    - name: Install packages the runner needs
+      ansible.builtin.apt:
+        name:
+          - acl
+          - docker-compose
+          - libicu76
+          - libkrb5-3
+          - libssl3t64
+          - zlib1g
+        update_cache: true
+
+    - name: Create the runner user
+      ansible.builtin.user:
+        name: gha
+        groups: docker
+        append: true
+        shell: /bin/bash
+
+    - name: Create the runner folder
+      ansible.builtin.file:
+        path: "{{ runner_dir }}"
+        state: directory
+        owner: gha
+        group: gha
+        mode: "0755"
+
+    - name: Download the runner
+      ansible.builtin.unarchive:
+        src: "https://github.com/actions/runner/releases/download/v{{ runner_version }}/actions-runner-linux-x64-{{ runner_version }}.tar.gz"
+        dest: "{{ runner_dir }}"
+        remote_src: true
+        owner: gha
+        group: gha
+        creates: "{{ runner_dir }}/config.sh"
+
+    - name: Register the runner with GitHub
+      ansible.builtin.command:
+        cmd: ./config.sh --unattended --url {{ repo_url }} --token {{ runner_token }} --name app01 --labels app01 --replace
+        chdir: "{{ runner_dir }}"
+        creates: "{{ runner_dir }}/.runner"
+      become_user: gha
+      no_log: true
+
+    - name: Install the runner service
+      ansible.builtin.command:
+        cmd: ./svc.sh install gha
+        chdir: "{{ runner_dir }}"
+        creates: "{{ runner_dir }}/.service"
+
+    - name: Start the runner service
+      ansible.builtin.command:
+        cmd: ./svc.sh start
+        chdir: "{{ runner_dir }}"
+      changed_when: false
